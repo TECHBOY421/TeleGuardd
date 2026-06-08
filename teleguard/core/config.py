@@ -97,6 +97,8 @@ BACKUP_ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")  # For AES-GCM public snapsh
 
 # Bot Settings
 MAX_ACCOUNTS = int(os.getenv("MAX_ACCOUNTS", "10"))
+FREE_ACCOUNT_LIMIT = int(os.getenv("FREE_ACCOUNT_LIMIT", "5"))
+PREMIUM_ACCOUNT_LIMIT = int(os.getenv("PREMIUM_ACCOUNT_LIMIT", "50"))
 KEEP_ALIVE_INTERVAL = int(os.getenv("KEEP_ALIVE_INTERVAL", "3600"))
 COMMAND_PREFIX = os.getenv("COMMAND_PREFIX", "/")
 

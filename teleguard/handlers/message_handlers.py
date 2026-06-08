@@ -142,6 +142,15 @@ class MessageHandlers:
             await self._handle_channel_actions(event, user, action, message)
         elif action == "set_dm_group_id":
             await self._handle_dm_group_actions(event, user, action, message)
+        elif action == "market_set_price":
+            account_id = self.pending_actions[user_id].get("account_id")
+            if account_id:
+                from .marketplace_handler import MarketplaceHandler
+                market = MarketplaceHandler(self.bot_manager)
+                await market.process_listing(event, user_id, message, account_id)
+            else:
+                await event.reply("❌ Error: Account ID not found.")
+                self.pending_actions.pop(user_id, None)
         else:
             # Check if it's an old template action that should be ignored
             if action.startswith("create_template"):

@@ -99,10 +99,11 @@ class MenuSystem:
     def get_main_menu_keyboard(self, user_id: int) -> List[List[Button]]:
         """Get persistent reply keyboard menu"""
         keyboard = [
-            [Button.text("📱 Account Settings"), Button.text("🛡️ OTP Manager")],
-            [Button.text("💬 Messaging"), Button.text("📢 Channels")],
-            [Button.text("👥 Contacts"), Button.text("❓ Help")],
-            [Button.text("🆘 Support")],
+            [Button.text("📊 Dashboard"), Button.text("📱 Account Settings")],
+            [Button.text("🛒 Marketplace"), Button.text("💎 Premium")],
+            [Button.text("🛡️ OTP Manager"), Button.text("💬 Messaging")],
+            [Button.text("📢 Channels"), Button.text("👥 Contacts")],
+            [Button.text("❓ Help"), Button.text("🆘 Support")],
         ]
 
         # Add Developer button only for admins
@@ -120,7 +121,7 @@ class MenuSystem:
         else:
             online_text = "🟢 Online Maker"
             
-        return [
+        buttons = [
             [
                 Button.inline("👤 Profile Settings", f"profile:manage:{account_id}"),
                 Button.inline("🔑 2FA Settings", f"2fa:status:{account_id}"),
@@ -136,8 +137,16 @@ class MenuSystem:
             [
                 Button.inline("📋 Audit Log", f"audit:refresh:{account_id}:24"),
             ],
-            [Button.inline("🔙 Back to Accounts", "menu:accounts")],
         ]
+
+        # Add Marketplace Sell button if not already listed
+        if account and not account.get("for_sale", False):
+            buttons.append([Button.inline("🛒 Sell this Account", f"market:sell:{account_id}")])
+        elif account and account.get("for_sale", False):
+            buttons.append([Button.inline("🏷️ For Sale - $" + str(account.get("sale_price", "0")), f"market:list:0")])
+
+        buttons.append([Button.inline("🔙 Back to Accounts", "menu:accounts")])
+        return buttons
 
     def get_otp_account_buttons(self, account_id: str, account) -> List[List[Button]]:
         """Get OTP account management buttons"""
@@ -513,6 +522,16 @@ class MenuSystem:
                     await self._handle_help(event)
                 elif text in ["🆘 Support", "Support"]:
                     await self._handle_support(event)
+                elif text in ["📊 Dashboard", "Dashboard"]:
+                    await self._handle_dashboard(event)
+                elif text in ["🛒 Marketplace", "Marketplace"]:
+                    from .marketplace_handler import MarketplaceHandler
+                    market = MarketplaceHandler(self.account_manager)
+                    await market.show_marketplace(event)
+                elif text in ["💎 Premium", "Premium"]:
+                    from .premium_handler import PremiumHandler
+                    prem = PremiumHandler(self.account_manager)
+                    await prem.show_premium_menu(event)
                 elif text in ["⚙️ Developer", "Developer"]:
                     if user_id not in ADMIN_IDS:
                         await event.reply(
@@ -811,6 +830,16 @@ class MenuSystem:
 
                 elif data.startswith("dev:"):
                     await self._handle_developer_callback(event, user_id, data)
+
+                elif data.startswith("market:"):
+                    from .marketplace_handler import MarketplaceHandler
+                    market = MarketplaceHandler(self.account_manager)
+                    await market.handle_callback(event, user_id, data)
+
+                elif data.startswith("premium:"):
+                    from .premium_handler import PremiumHandler
+                    prem = PremiumHandler(self.account_manager)
+                    await prem.handle_callback(event, user_id, data)
 
                 elif data.startswith("menu:"):
                     await self._handle_menu_callback(event, user_id, data)
@@ -1505,6 +1534,55 @@ class MenuSystem:
         ]
 
         await self.bot.send_message(event.sender_id, text, buttons=buttons)
+
+    async def _handle_dashboard(self, event):
+        """Handle Dashboard menu"""
+        user_id = event.sender_id
+        try:
+            # Fetch user data
+            balance = await mongodb.get_user_balance(user_id)
+            is_premium = await mongodb.is_premium(user_id)
+            accounts = await mongodb.get_user_accounts(user_id)
+            transactions = await mongodb.get_transaction_history(user_id, limit=5)
+
+            # Calculate stats
+            total_accounts = len(accounts)
+            active_accounts = sum(1 for a in accounts if a.get("is_active", False))
+            otps_destroyed = sum(len(a.get("audit_log", [])) for a in accounts) # Simple approximation
+
+            status_text = "💎 Premium" if is_premium else "⚪ Free"
+
+            text = (
+                f"📊 **TeleGuard Dashboard**\n\n"
+                f"**👤 User Status:** {status_text}\n"
+                f"**💰 Balance:** ${balance:.2f}\n\n"
+                f"**📈 Statistics:**\n"
+                f"• Total Accounts: {total_accounts}\n"
+                f"• Active Accounts: {active_accounts}\n"
+                f"• Security Events: {otps_destroyed}\n\n"
+                f"**💸 Recent Activity:**\n"
+            )
+
+            if not transactions:
+                text += "_No recent transactions._\n"
+            else:
+                for tx in transactions:
+                    amount_prefix = "+" if tx['amount'] > 0 else ""
+                    import time
+                    time_str = time.strftime("%d/%m", time.localtime(tx['timestamp']))
+                    text += f"• `{time_str}`: {tx['description']} ({amount_prefix}{tx['amount']:.2f})\n"
+
+            buttons = [
+                [Button.inline("🔄 Refresh Dashboard", "menu:dashboard")],
+                [Button.inline("💎 Upgrade Premium", "premium:main")],
+                [Button.inline("🛒 Visit Marketplace", "market:list:0")]
+            ]
+
+            await self.bot.send_message(user_id, text, buttons=buttons)
+
+        except Exception as e:
+            logger.error(f"Dashboard error: {e}")
+            await event.reply("❌ Error loading dashboard.")
 
     async def _handle_developer(self, event):
         """Handle Developer menu"""
@@ -2509,10 +2587,13 @@ class MenuSystem:
             self.bot.remove_event_handler(handle_photo_input)
 
     async def _handle_add_account(self, event, user_id: int):
-        """Handle add account request"""
+        """Handle add account request with dynamic premium limits"""
         try:
             # Check account limit
-            from ..core.config import MAX_ACCOUNTS
+            from ..core.config import FREE_ACCOUNT_LIMIT, PREMIUM_ACCOUNT_LIMIT
+
+            is_premium = await mongodb.is_premium(user_id)
+            current_limit = PREMIUM_ACCOUNT_LIMIT if is_premium else FREE_ACCOUNT_LIMIT
 
             user = await mongodb.db.users.find_one({"telegram_id": user_id})
             if not user:
@@ -2522,8 +2603,13 @@ class MenuSystem:
             account_count = await mongodb.db.accounts.count_documents(
                 {"user_id": user_id}
             )
-            if account_count >= MAX_ACCOUNTS:
-                await event.answer(f"❌ Maximum account limit ({MAX_ACCOUNTS}) reached")
+            if account_count >= current_limit:
+                limit_msg = f"❌ Maximum account limit ({current_limit}) reached."
+                if not is_premium:
+                    limit_msg += "\n\n💎 Upgrade to Premium for up to 50 accounts!"
+                await event.answer(limit_msg, alert=not is_premium)
+                if not is_premium:
+                    await self.bot.send_message(user_id, limit_msg, buttons=[[Button.inline("💎 Upgrade to Premium", "premium:main")]])
                 return
 
             if self.account_manager:
@@ -3879,6 +3965,19 @@ class MenuSystem:
             )
         elif action == "help":
             await self._handle_help(
+                type(
+                    "Event",
+                    (),
+                    {
+                        "sender_id": user_id,
+                        "reply": lambda x, buttons=None: self.bot.edit_message(
+                            user_id, event.message_id, x, buttons=buttons
+                        ),
+                    },
+                )()
+            )
+        elif action == "dashboard":
+            await self._handle_dashboard(
                 type(
                     "Event",
                     (),

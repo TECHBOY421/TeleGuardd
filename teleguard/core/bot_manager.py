@@ -157,6 +157,13 @@ class BotManager:
         from ..handlers.template_handler import TemplateHandler
         
         self.template_handler = TemplateHandler(self)
+
+        # Initialize Marketplace and Premium Handlers
+        from ..handlers.marketplace_handler import MarketplaceHandler
+        from ..handlers.premium_handler import PremiumHandler
+
+        self.marketplace_handler = MarketplaceHandler(self)
+        self.premium_handler = PremiumHandler(self)
         
         # Initialize admin handlers (after session_scheduler)
         from ..handlers.admin_handlers import AdminHandlers
