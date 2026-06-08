@@ -225,9 +225,48 @@ class AdminHandlers:
                 status_text += "• `/backup_sessions` - Session files to Telegram\n"
                 status_text += "• `/backup_all` - All backup types\n"
                 status_text += "• `/compact_now` - Compact GitHub history\n"
-                status_text += "• `/migrate_encrypt_data` - Encrypt existing data"
+                status_text += "• `/migrate_encrypt_data` - Encrypt existing data\n"
+                status_text += "• `/setbalance <user_id> <amount>` - Set user balance\n"
+                status_text += "• `/setpremium <user_id> <days>` - Set premium status"
                 
                 await event.reply(status_text)
                 
             except Exception as e:
                 await event.reply(f"❌ Failed to get backup status: {e}")
+
+        @self.bot.on(events.NewMessage(pattern=r"/setbalance (\d+) ([\d.-]+)"))
+        async def set_balance_handler(event):
+            user_id = event.sender_id
+            from ..core.config import ADMIN_IDS
+            if user_id not in ADMIN_IDS:
+                return
+
+            target_id = int(event.pattern_match.group(1))
+            amount = float(event.pattern_match.group(2))
+
+            try:
+                # Get current balance to calculate diff for update_user_balance
+                current = await mongodb.get_user_balance(target_id)
+                diff = amount - current
+                await mongodb.update_user_balance(target_id, diff)
+                await mongodb.record_transaction(target_id, "admin_adj", diff, f"Admin balance adjustment to ${amount:.2f}")
+                await event.reply(f"✅ Balance for `{target_id}` set to **${amount:.2f}**")
+            except Exception as e:
+                await event.reply(f"❌ Error: {e}")
+
+        @self.bot.on(events.NewMessage(pattern=r"/setpremium (\d+) (\d+)"))
+        async def set_premium_handler(event):
+            user_id = event.sender_id
+            from ..core.config import ADMIN_IDS
+            if user_id not in ADMIN_IDS:
+                return
+
+            target_id = int(event.pattern_match.group(1))
+            days = int(event.pattern_match.group(2))
+
+            try:
+                await mongodb.set_premium_status(target_id, days > 0, days)
+                status = f"Premium for {days} days" if days > 0 else "Free"
+                await event.reply(f"✅ User `{target_id}` status set to: **{status}**")
+            except Exception as e:
+                await event.reply(f"❌ Error: {e}")
