@@ -16,26 +16,18 @@ from cryptography.fernet import Fernet
 
 logger = logging.getLogger(__name__)
 
-# Get encryption key from environment or KMS
-FERNET_KEY = os.environ.get("FERNET_KEY")
-if not FERNET_KEY:
-    # Fallback to existing key file for compatibility
+from ..core import config
+
+# Get encryption key and fernet instance from core config
+FERNET_KEY = config.FERNET_KEY
+fernet = config.FERNET
+
+# Ensure fernet is initialized if it's not yet
+if fernet is None and FERNET_KEY:
     try:
-        from pathlib import Path
-
-        key_path = Path(__file__).parent.parent.parent / "config" / "secret.key"
-        with open(key_path, "rb") as f:
-            FERNET_KEY = f.read()
-    except FileNotFoundError:
-        raise RuntimeError("FERNET_KEY missing and no secret.key file found")
-
-if isinstance(FERNET_KEY, str):
-    FERNET_KEY = FERNET_KEY.encode()
-
-try:
-    fernet = Fernet(FERNET_KEY)
-except Exception as e:
-    raise ValueError(f"Invalid FERNET_KEY format: {e}")
+        fernet = Fernet(FERNET_KEY)
+    except Exception as e:
+        logger.error(f"Failed to initialize Fernet in crypto_utils: {e}")
 
 
 def encrypt_bytes(raw: bytes) -> bytes:

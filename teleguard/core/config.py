@@ -38,6 +38,8 @@ if not all([API_ID, API_HASH, BOT_TOKEN]):
     if not API_ID: missing.append("API_ID")
     if not API_HASH: missing.append("API_HASH")
     if not BOT_TOKEN: missing.append("BOT_TOKEN")
+    logger.error(f"Missing required environment variables: {', '.join(missing)}")
+    logger.error("Please set them in config/.env or as environment variables.")
     raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
 
 # Database Configuration
@@ -71,24 +73,30 @@ def get_or_create_encryption_key() -> bytes:
 
 
 # Initialize encryption
-fernet_key_env = os.getenv("FERNET_KEY")
-if fernet_key_env:
-    try:
-        FERNET = Fernet(fernet_key_env.encode())
-        logger.info("Encryption enabled with FERNET_KEY")
-    except Exception as e:
-        logger.warning(f"Invalid FERNET_KEY, disabling encryption: {e}")
-        FERNET = None
-else:
-    logger.info("FERNET_KEY not provided, encryption disabled")
-    FERNET = None
-
-# Legacy encryption key (for backward compatibility)
 try:
     ENCRYPTION_KEY = get_or_create_encryption_key()
 except Exception as e:
-    logger.warning(f"Failed to create legacy encryption key: {e}")
+    logger.warning(f"Failed to handle encryption key: {e}")
     ENCRYPTION_KEY = None
+
+fernet_key_env = os.getenv("FERNET_KEY")
+if fernet_key_env:
+    try:
+        FERNET_KEY = fernet_key_env.encode()
+        FERNET = Fernet(FERNET_KEY)
+        logger.info("Encryption enabled with FERNET_KEY from environment")
+    except Exception as e:
+        logger.warning(f"Invalid FERNET_KEY from environment: {e}")
+        FERNET_KEY = ENCRYPTION_KEY
+        FERNET = Fernet(FERNET_KEY) if FERNET_KEY else None
+else:
+    FERNET_KEY = ENCRYPTION_KEY
+    if FERNET_KEY:
+        FERNET = Fernet(FERNET_KEY)
+        logger.info("Encryption enabled with persistent secret.key")
+    else:
+        logger.warning("No encryption key available, encryption disabled")
+        FERNET = None
 
 # Backup system encryption key (separate from Fernet key)
 BACKUP_ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")  # For AES-GCM public snapshots
